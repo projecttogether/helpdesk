@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createKeycloakClient } from "./keycloak";
+import { DirectoryUnavailableError, createKeycloakClient } from "./keycloak";
 
 const ISSUER = "http://keycloak.test/realms/helpdesk";
 
@@ -71,8 +71,47 @@ describe("createKeycloakClient", () => {
       fetch,
     });
 
-    await expect(client.check(["/helpdesk/operators"])).rejects.toThrow(
+    const failure = client.check(["/helpdesk/operators"]);
+    await expect(failure).rejects.toThrow(
       'Keycloak refused the service account token (HTTP 401). Turn on "Service accounts roles" for client helpdesk.',
     );
+    await expect(failure).rejects.not.toBeInstanceOf(DirectoryUnavailableError);
+  });
+
+  it("reports Keycloak as unavailable, not misconfigured, while it restarts (HELPDESK-5)", async () => {
+    // The proxy in front of Keycloak answers 502 until Keycloak has started.
+    const fetch: typeof globalThis.fetch = async () => new Response(null, { status: 502 });
+    const client = createKeycloakClient({
+      issuer: ISSUER,
+      clientId: "helpdesk",
+      clientSecret: "secret",
+      fetch,
+    });
+
+    const failure = client.check(["/helpdesk/operators"]);
+    await expect(failure).rejects.toBeInstanceOf(DirectoryUnavailableError);
+    await expect(failure).rejects.toThrow("Keycloak at http://keycloak.test is not available (HTTP 502)");
+  });
+
+  it("reports Keycloak as unavailable when the Admin API answers HTTP 503", async () => {
+    const { client } = fakeKeycloak(() => 503);
+
+    await expect(client.check(["/helpdesk/operators"])).rejects.toBeInstanceOf(DirectoryUnavailableError);
+  });
+
+  it("reports Keycloak as unavailable when it cannot be reached", async () => {
+    const fetch: typeof globalThis.fetch = async () => {
+      throw new TypeError("fetch failed");
+    };
+    const client = createKeycloakClient({
+      issuer: ISSUER,
+      clientId: "helpdesk",
+      clientSecret: "secret",
+      fetch,
+    });
+
+    const failure = client.check(["/helpdesk/operators"]);
+    await expect(failure).rejects.toBeInstanceOf(DirectoryUnavailableError);
+    await expect(failure).rejects.toThrow("Could not reach Keycloak at http://keycloak.test: fetch failed");
   });
 });

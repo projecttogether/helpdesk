@@ -144,6 +144,14 @@ the lease ends (2 minutes). A database unreachable for more than 5 minutes
 is an error in Sentry, once per outage. Other errors are reported as
 before.
 
+## Keycloak restarts
+
+When Keycloak cannot be reached or answers HTTP 502, 503 or 504, for
+example while its server reboots for updates, the directory sync logs a
+warning and waits for its next run. Its cron monitor raises an alert in
+Sentry when two runs in a row fail, so an outage that lasts is still
+reported.
+
 ## Sign-in and roles
 
 Better Auth runs the OpenID Connect flow (generic OAuth, PKCE). Before a

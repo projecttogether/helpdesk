@@ -8,6 +8,7 @@ import { monitored } from "../error-reporting";
 import { deliverDue, pruneNotifications } from "../notifications/deliver";
 import { NOTIFY_CHANNEL } from "../notifications/enqueue";
 import { directory } from "../directory";
+import { DirectoryUnavailableError } from "../directory/keycloak";
 import { pruneUnusedUploads } from "../attachments/storage";
 import { syncIdentityRequests } from "../identity/service";
 
@@ -35,6 +36,9 @@ function every({ task, monitor, minutes, firstDelayMs }: Schedule, job: () => Pr
       .catch((error: unknown) => {
         // The outage itself is reported once, by `databaseOutage`.
         if (isDatabaseUnavailable(error)) logger.warn({ err: error, task }, "scheduled job gave up");
+        // A restart of Keycloak; the job's cron monitor alerts when two runs in a row fail.
+        else if (error instanceof DirectoryUnavailableError)
+          logger.warn({ err: error, task }, "scheduled job failed: Keycloak unavailable");
         else logger.error({ err: error, task }, "scheduled job failed");
       })
       .finally(() => {
