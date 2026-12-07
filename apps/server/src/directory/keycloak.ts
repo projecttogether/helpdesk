@@ -11,6 +11,17 @@ export class DirectoryError extends Error {
   override name = "DirectoryError";
 }
 
+/**
+ * Keycloak could not be reached, or it or the proxy in front of it answered
+ * HTTP 502, 503 or 504, for example while its server reboots for updates.
+ * The next run tries again.
+ */
+export class DirectoryUnavailableError extends DirectoryError {
+  override name = "DirectoryUnavailableError";
+}
+
+const UNAVAILABLE_STATUSES = new Set([502, 503, 504]);
+
 const TIMEOUT_MS = 15_000;
 const PAGE_SIZE = 100;
 
@@ -65,13 +76,20 @@ export function createKeycloakClient(options?: {
   let token: { value: string; expiresAt: number } | undefined;
 
   async function send(url: string, init: RequestInit): Promise<Response> {
+    let response: Response;
     try {
-      return await fetchImpl(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+      response = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
     } catch (error) {
-      throw new DirectoryError(
+      throw new DirectoryUnavailableError(
         `Could not reach Keycloak at ${new URL(url).origin}: ${(error as Error).message}`,
       );
     }
+    if (UNAVAILABLE_STATUSES.has(response.status)) {
+      throw new DirectoryUnavailableError(
+        `Keycloak at ${new URL(url).origin} is not available (HTTP ${response.status})`,
+      );
+    }
+    return response;
   }
 
   async function getToken(): Promise<string> {

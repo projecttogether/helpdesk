@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
+import { resetConfigForTests } from "../config";
 import { getDb } from "../db/client";
 import { notifications } from "../db/schema";
 import { logger } from "../logger";
@@ -17,6 +18,8 @@ beforeEach(async () => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  delete process.env.DIRECTORY;
+  resetConfigForTests();
 });
 
 async function queueEmail() {
@@ -63,6 +66,29 @@ describe("worker", () => {
       expect(warn).toHaveBeenCalledWith(
         expect.objectContaining({ task: "deliver", code: "57P01", attempt: 1 }),
         "database unavailable; trying again",
+      );
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      await stop();
+    }
+  });
+
+  it("warns, and reports no error, when Keycloak restarts during the directory sync (HELPDESK-5)", async () => {
+    process.env.DIRECTORY = "keycloak";
+    resetConfigForTests();
+    // Keycloak's server reboots for updates: the proxy in front of it answers 502.
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 502 }));
+    const warn = vi.spyOn(logger, "warn");
+    const error = vi.spyOn(logger, "error");
+    const stop = startWorker();
+    try {
+      await vi.waitFor(
+        () =>
+          expect(warn).toHaveBeenCalledWith(
+            expect.objectContaining({ task: "directory-sync" }),
+            "scheduled job failed: Keycloak unavailable",
+          ),
+        { timeout: 10_000, interval: 100 },
       );
       expect(error).not.toHaveBeenCalled();
     } finally {
